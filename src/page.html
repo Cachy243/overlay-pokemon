@@ -64,6 +64,7 @@
 const $ = s => document.querySelector(s);
 const API = location.port === '8888' ? '' : 'http://localhost:8888';
 const APP = () => window.pywebview && window.pywebview.api;
+let ticking = false, fails = 0;
 let R = null, last = { zoneKey: null, battleKey: null }, spriteCache = new Map(), owned = new Uint8Array(52);
 
 // Preferencias (tamaño y modo compacto)
@@ -92,23 +93,28 @@ const isOwned = s => { const n = natDex(s); return n > 0 && (owned[(n - 1) >> 3]
 const typeTags = s => { const t = R.stats(s).types; return [...new Set(t)].map(x => `<span class="tp" style="background:${TYPE_COLORS[x] || '#555'}">${TYPES[x] || '?'}</span>`).join(''); };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+async function getRetry(url, tries = 30) {
+  for (let k = 0; ; k++) {
+    try { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; }
+    catch (e) { if (k >= tries) throw e; await new Promise(r => setTimeout(r, 120)); }
+  }
+}
+
 async function loadRom() {
-  const info = await (await fetch(API + '/rominfo')).json();
+  // Pedidos de uno en uno (mGBA atiende mejor así) y con reintentos
+  const info = await (await getRetry(API + '/rominfo', 3)).json();
   const size = info.size, CH = 262144, rom = new Uint8Array(size);
-  let done = 0;
-  const jobs = [];
-  for (let o = 0; o < size; o += CH) jobs.push(o);
-  const worker = async () => {
-    while (jobs.length) {
-      const o = jobs.shift();
-      const n = Math.min(CH, size - o);
-      const buf = new Uint8Array(await (await fetch(`${API}/rom?o=${o}&n=${n}`)).arrayBuffer());
-      rom.set(buf.subarray(0, n), o);
-      done += n;
-      $('#main').innerHTML = `<div class="msg">Leyendo la ROM desde mGBA… ${Math.round(done / size * 100)}%<div class="bar" style="margin-top:8px"><i style="width:${done / size * 100}%"></i></div></div>`;
+  for (let o = 0; o < size; o += CH) {
+    const n = Math.min(CH, size - o);
+    let buf;
+    for (let k = 0; ; k++) {
+      buf = new Uint8Array(await (await getRetry(`${API}/rom?o=${o}&n=${n}`)).arrayBuffer());
+      if (buf.length === n || k > 10) break;
     }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+    rom.set(buf.subarray(0, n), o);
+    const pct = (o + n) / size * 100;
+    $('#main').innerHTML = `<div class="msg">Leyendo la ROM desde mGBA… ${Math.round(pct)}%<div class="bar" style="margin-top:8px"><i style="width:${pct}%"></i></div></div>`;
+  }
   return rom;
 }
 
@@ -165,14 +171,19 @@ function renderBattle(st) {
 }
 
 async function tick() {
-  let st;
-  try { st = await (await fetch(API + '/state', { cache: 'no-store' })).json(); $('#dot').classList.add('on'); }
-  catch (e) { $('#dot').classList.remove('on'); $('#zone').textContent = 'Sin conexión con mGBA'; $('#sub').textContent = 'Revisa que mGBA esté abierto, con el juego corriendo y el script cargado.'; return; }
-  for (let i = 0; i < 52; i++) owned[i] = parseInt(st.owned.substr(i * 2, 2), 16) || 0;
-  const zk = st.group + ':' + st.num + ':' + st.owned;
-  if (zk !== last.zoneKey) { last.zoneKey = zk; renderZone(st); }
-  const bk = st.battle ? JSON.stringify(st.enemy) + st.trainer + st.owned : 'none';
-  if (bk !== last.battleKey) { last.battleKey = bk; renderBattle(st); }
+  if (ticking) return;
+  ticking = true;
+  try {
+    let st;
+    try { st = await (await getRetry(API + '/state', 4)).json(); fails = 0; $('#dot').classList.add('on'); }
+    catch (e) { if (++fails >= 4) { $('#dot').classList.remove('on'); $('#zone').textContent = 'Sin conexión con mGBA'; $('#sub').textContent = 'Revisa que mGBA esté abierto, con el juego corriendo y el script cargado.'; } return; }
+    for (let i = 0; i < 52; i++) owned[i] = parseInt(st.owned.substr(i * 2, 2), 16) || 0;
+    const zk = st.group + ':' + st.num + ':' + st.owned;
+    if (zk !== last.zoneKey) { last.zoneKey = zk; renderZone(st); }
+    const bk = st.battle ? JSON.stringify(st.enemy) + st.trainer + st.owned : 'none';
+    if (bk !== last.battleKey) { last.battleKey = bk; renderBattle(st); }
+  } catch (e) { console.error(e); }
+  finally { ticking = false; }
 }
 
 (async () => {
