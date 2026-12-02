@@ -1,0 +1,55 @@
+name: Crear .exe
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar herramientas
+        run: pip install pywebview pyinstaller
+
+      - name: Preparar archivos
+        run: python build.py
+
+      - name: Compilar .exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name OverlayPokemon
+          --add-data "build/page.html;."
+          --add-data "build/pokemon-overlay.lua;."
+          app.py
+
+      - name: Juntar descarga
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item dist/OverlayPokemon.exe out/
+          Copy-Item build/pokemon-overlay.lua out/
+          Copy-Item LEEME.txt out/
+          Compress-Archive -Path out/* -DestinationPath OverlayPokemon.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OverlayPokemon
+          path: out/
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Overlay Pokémon v${{ github.run_number }}
+          files: |
+            dist/OverlayPokemon.exe
+            OverlayPokemon.zip
