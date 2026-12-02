@@ -1,0 +1,12 @@
+OVERLAY POKÉMON ESMERALDA
+=========================
+Necesitas: mGBA 0.10 o más nuevo (https://mgba.io) y tu ROM de Pokémon Esmeralda (USA).
+
+1. Abre OverlayPokemon.exe. (Crea "pokemon-overlay.lua" en la misma carpeta.)
+2. Abre tu ROM en mGBA.
+3. En mGBA: Tools -> Scripting... -> File -> Load script -> elige pokemon-overlay.lua
+4. ¡Listo! El overlay se conecta solo y se actualiza al cambiar de zona.
+
+Botones: "📌 Encima" (ventana sobre el juego), "Tamaño" y "Compacto".
+Si Windows muestra "Windows protegió su PC": "Más información" -> "Ejecutar de todas formas"
+(sale porque el .exe no está firmado; es normal en programas caseros).
