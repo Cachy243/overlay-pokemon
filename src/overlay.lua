@@ -130,15 +130,25 @@ local function receive(id)
   end
 end
 
-local function accept()
+local function acceptOne()
   local sock, err = server:accept()
-  if not sock then return end
+  if not sock then return false end
   local id = nextId
   nextId = nextId + 1
   clients[id] = { sock = sock, buf = "", out = nil, t = 0 }
   sock:add("received", function() receive(id) end)
   sock:add("error", function() closeClient(id) end)
   receive(id)
+  return true
+end
+
+local function accept()
+  -- aceptar todas las conexiones que estén esperando
+  for _ = 1, 16 do
+    if not acceptOne() then break end
+    local ok, more = pcall(function() return server:hasdata() end)
+    if not (ok and more) then break end
+  end
 end
 
 local function start()
@@ -149,7 +159,7 @@ local function start()
     return
   end
   local ok
-  ok, err = server:listen()
+  ok, err = server:listen(32)
   if err then
     console:error("Error al iniciar el servidor: " .. tostring(err))
     return
@@ -159,7 +169,11 @@ local function start()
 end
 
 callbacks:add("frame", function()
-  if server then pcall(function() server:poll() end) end
+  if server then
+    pcall(function() server:poll() end)
+    local ok, more = pcall(function() return server:hasdata() end)
+    if ok and more then accept() end
+  end
   for id, c in pairs(clients) do
     pcall(function() c.sock:poll() end)
     if clients[id] then
