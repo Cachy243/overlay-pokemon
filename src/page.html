@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overlay Pokémon Esmeralda</title>
+<style>
+  :root { --bg:#0f1117; --panel:#181b24; --panel2:#20242f; --text:#e8eaf0; --dim:#8b91a3; --acc:#4fd08a; --warn:#f5b942; --bad:#ef5a5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.35 "Segoe UI",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:linear-gradient(180deg,#151925,#11141c); border-bottom:1px solid #262b38; padding:10px 14px; display:flex; align-items:center; gap:10px; }
+  #dot { width:10px; height:10px; border-radius:50%; background:var(--bad); flex:none; }
+  #dot.on { background:var(--acc); box-shadow:0 0 8px var(--acc); }
+  #zone { font-size:18px; font-weight:700; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #sub { color:var(--dim); font-size:12px; }
+  .ctrl { display:flex; gap:6px; align-items:center; color:var(--dim); font-size:12px; }
+  .ctrl input[type=range]{ width:70px; }
+  button { background:var(--panel2); color:var(--text); border:1px solid #2d3242; border-radius:8px; padding:5px 10px; cursor:pointer; font:inherit; font-size:12px; }
+  button:hover { border-color:var(--acc); }
+  main { padding:12px 14px 30px; }
+  .msg { background:var(--panel); border:1px solid #2a2f3d; border-radius:12px; padding:16px; margin-bottom:12px; }
+  .msg.warn { border-color:var(--warn); }
+  .bar { height:8px; background:#2a2f3d; border-radius:6px; overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--acc); }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:18px 0 8px; display:flex; gap:8px; align-items:center; }
+  h2 small { text-transform:none; letter-spacing:0; font-weight:400; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:8px; }
+  .card { background:var(--panel); border:1px solid #252a37; border-radius:12px; padding:8px 10px; display:flex; gap:10px; align-items:center; }
+  .card img, .spr { width:64px; height:64px; image-rendering:pixelated; flex:none; background:radial-gradient(circle,#252a38 0,#181b24 70%); border-radius:10px; }
+  .info { flex:1; min-width:0; }
+  .nm { font-weight:700; display:flex; align-items:center; gap:6px; }
+  .nm .own { color:var(--acc); font-size:15px; }
+  .nm .dex { color:var(--dim); font-weight:400; font-size:11px; }
+  .tp { display:inline-block; font-size:10px; font-weight:700; padding:1px 6px; border-radius:6px; margin:3px 3px 3px 0; color:#fff; text-shadow:0 1px 1px #0006; }
+  .row { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-top:2px; }
+  .pct { color:var(--text); font-weight:700; font-size:16px; }
+  .battle { background:linear-gradient(135deg,#1d2333,#171a24); border:1px solid #33405e; border-radius:14px; padding:12px; margin-bottom:6px; }
+  .bhead { display:flex; gap:12px; align-items:center; }
+  .bhead img { width:96px; height:96px; }
+  .hp > i { background:var(--acc); }
+  .balls { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:6px; margin-top:10px; }
+  .ball { background:#141824; border-radius:10px; padding:6px 9px; font-size:12px; }
+  .ball b { float:right; font-size:14px; }
+  .ball .note { color:var(--dim); font-size:11px; }
+  .st { display:inline-block; padding:1px 7px; border-radius:6px; background:#5a3f9a; font-size:11px; font-weight:700; margin-left:6px; }
+  .compact .card img { width:44px; height:44px; }
+  .compact .card { padding:5px 8px; }
+  .compact .grid { grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); }
+</style>
+</head>
+<body>
+<header>
+  <div id="dot" title="Conexión con mGBA"></div>
+  <div style="flex:1;min-width:0"><div id="zone">Cargando…</div><div id="sub"></div></div>
+  <div class="ctrl">Tamaño <input type="range" id="zoom" min="60" max="160" value="100"></div>
+  <button id="compactBtn">Compacto</button>
+  <button id="topBtn" style="display:none" title="Mantener la ventana encima del juego">📌 Encima</button>
+</header>
+<main id="main"><div class="msg">Conectando con mGBA…</div></main>
+<script>
+/*CORE*/
+</script>
+<script>
+const $ = s => document.querySelector(s);
+const API = location.port === '8888' ? '' : 'http://localhost:8888';
+const APP = () => window.pywebview && window.pywebview.api;
+let R = null, last = { zoneKey: null, battleKey: null }, spriteCache = new Map(), owned = new Uint8Array(52);
+
+// Preferencias (tamaño y modo compacto)
+const prefs = (() => { try { return JSON.parse(localStorage.getItem('pkov') || '{}'); } catch (e) { return {}; } })();
+const savePrefs = () => { try { localStorage.setItem('pkov', JSON.stringify(prefs)); } catch (e) {} };
+const applyPrefs = () => { document.body.style.zoom = (prefs.zoom || 100) + '%'; $('#zoom').value = prefs.zoom || 100; document.body.classList.toggle('compact', !!prefs.compact); };
+$('#zoom').oninput = e => { prefs.zoom = +e.target.value; savePrefs(); applyPrefs(); };
+$('#compactBtn').onclick = () => { prefs.compact = !prefs.compact; savePrefs(); applyPrefs(); };
+applyPrefs();
+window.addEventListener('pywebviewready', async () => {
+  const b = $('#topBtn'); b.style.display = '';
+  b.onclick = async () => { const on = await APP().toggle_top(); b.style.borderColor = on ? 'var(--acc)' : ''; };
+  b.style.borderColor = 'var(--acc)';
+  window.LUA_PATH = await APP().lua_path();
+});
+
+function sprite(s) {
+  if (spriteCache.has(s)) return spriteCache.get(s);
+  let url = '';
+  const px = R.spriteData(s);
+  if (px) { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').putImageData(new ImageData(px, 64, 64), 0, 0); url = c.toDataURL(); }
+  spriteCache.set(s, url);
+  return url;
+}
+const isOwned = s => { const n = natDex(s); return n > 0 && (owned[(n - 1) >> 3] >> ((n - 1) & 7)) & 1; };
+const typeTags = s => { const t = R.stats(s).types; return [...new Set(t)].map(x => `<span class="tp" style="background:${TYPE_COLORS[x] || '#555'}">${TYPES[x] || '?'}</span>`).join(''); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function loadRom() {
+  const info = await (await fetch(API + '/rominfo')).json();
+  const size = info.size, CH = 262144, rom = new Uint8Array(size);
+  let done = 0;
+  const jobs = [];
+  for (let o = 0; o < size; o += CH) jobs.push(o);
+  const worker = async () => {
+    while (jobs.length) {
+      const o = jobs.shift();
+      const n = Math.min(CH, size - o);
+      const buf = new Uint8Array(await (await fetch(`${API}/rom?o=${o}&n=${n}`)).arrayBuffer());
+      rom.set(buf.subarray(0, n), o);
+      done += n;
+      $('#main').innerHTML = `<div class="msg">Leyendo la ROM desde mGBA… ${Math.round(done / size * 100)}%<div class="bar" style="margin-top:8px"><i style="width:${done / size * 100}%"></i></div></div>`;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return rom;
+}
+
+function zoneName(st) {
+  const n = R.mapNames[st.mapsec];
+  return n ? n : `Mapa ${st.group}-${st.num}`;
+}
+
+function renderZone(st) {
+  const zone = R.zone(st.group, st.num);
+  $('#zone').textContent = zoneName(st);
+  $('#sub').textContent = zone.length ? `Mapa ${st.group}-${st.num}` : `Mapa ${st.group}-${st.num} · sin Pokémon salvajes aquí`;
+  let h = '';
+  for (const m of zone) {
+    h += `<h2>${m.icon} ${m.name} <small>· tasa de encuentro ${m.rate}</small></h2><div class="grid">`;
+    for (const p of m.mons) {
+      const own = isOwned(p.species);
+      h += `<div class="card"><img src="${sprite(p.species)}" alt=""><div class="info">
+        <div class="nm">${esc(R.name(p.species))} <span class="dex">#${String(natDex(p.species)).padStart(3, '0')}</span>${own ? '<span class="own" title="Capturado">✔</span>' : ''}</div>
+        <div>${typeTags(p.species)}</div>
+        <div class="row"><span>Nv. ${p.min === p.max ? p.min : p.min + '–' + p.max}</span><span class="pct">${p.pct}%</span></div>
+        <div class="bar"><i style="width:${p.pct}%"></i></div></div></div>`;
+    }
+    h += '</div>';
+  }
+  if (!zone.length) h = `<div class="msg">No hay Pokémon salvajes en esta zona. Muévete a una ruta, cueva o agua.</div>`;
+  h += `<p style="color:var(--dim);font-size:11px;margin-top:18px">Nota: en la Ruta 119 el Feebas sale solo en 6 casillas especiales (50% al pescar ahí). Habilidades del líder (p.ej. Electricidad Estática) pueden cambiar las probabilidades.</p>`;
+  $('#zoneArea').innerHTML = h;
+}
+
+function renderBattle(st) {
+  const el = $('#battleArea');
+  if (!st.battle) { el.innerHTML = ''; return; }
+  const e = st.enemy, s = e.species;
+  if (!s || s > 411) { el.innerHTML = ''; return; }
+  if (st.trainer) { el.innerHTML = `<div class="battle"><b>⚔️ Combate contra entrenador</b> — no se puede capturar a ${esc(R.name(s))}.</div>`; return; }
+  const stt = R.stats(s), stName = STATUS_NAMES(e.status);
+  const hpPct = e.maxhp ? e.hp / e.maxhp * 100 : 0;
+  const hpCol = hpPct > 50 ? 'var(--acc)' : hpPct > 20 ? 'var(--warn)' : 'var(--bad)';
+  const own = isOwned(s);
+  let h = `<div class="battle"><div class="bhead"><img class="spr" src="${sprite(s)}" alt=""><div style="flex:1">
+    <div class="nm" style="font-size:18px">${esc(R.name(s))} <span class="dex">Nv. ${e.level}</span>${own ? '<span class="own">✔</span>' : ''}${stName ? `<span class="st">${stName}</span>` : ''}</div>
+    <div>${typeTags(s)} <span style="color:var(--dim);font-size:12px">Ratio de captura: ${stt.catchRate}</span></div>
+    <div class="row"><span>PS ${e.hp} / ${e.maxhp}</span><span>${Math.round(hpPct)}%</span></div>
+    <div class="bar hp"><i style="width:${hpPct}%;background:${hpCol}"></i></div></div></div>
+    <div class="balls"><div class="ball">Master Ball <b style="color:var(--acc)">100%</b></div>`;
+  for (const [name, mul, note] of balls({ types: stt.types, level: e.level, owned: own, underwater: st.mapType === 5, safari: st.safari })) {
+    const c = catchChance(stt.catchRate, mul, e.maxhp, e.hp, e.status) * 100;
+    const col = c >= 60 ? 'var(--acc)' : c >= 25 ? 'var(--warn)' : 'var(--bad)';
+    h += `<div class="ball">${name} <b style="color:${col}">${c >= 99.95 ? '100' : c.toFixed(1)}%</b><div class="bar" style="margin:4px 0 2px"><i style="width:${c}%;background:${col}"></i></div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
+  }
+  h += `</div><div class="note" style="color:var(--dim);font-size:11px;margin-top:6px">Consejo: bájale la vida a rojo y duérmelo/congélalo (x2) o paralízalo/quémalo/envenénalo (x1.5).</div></div>`;
+  el.innerHTML = h;
+}
+
+async function tick() {
+  let st;
+  try { st = await (await fetch(API + '/state', { cache: 'no-store' })).json(); $('#dot').classList.add('on'); }
+  catch (e) { $('#dot').classList.remove('on'); $('#zone').textContent = 'Sin conexión con mGBA'; $('#sub').textContent = 'Revisa que mGBA esté abierto, con el juego corriendo y el script cargado.'; return; }
+  for (let i = 0; i < 52; i++) owned[i] = parseInt(st.owned.substr(i * 2, 2), 16) || 0;
+  const zk = st.group + ':' + st.num + ':' + st.owned;
+  if (zk !== last.zoneKey) { last.zoneKey = zk; renderZone(st); }
+  const bk = st.battle ? JSON.stringify(st.enemy) + st.trainer + st.owned : 'none';
+  if (bk !== last.battleKey) { last.battleKey = bk; renderBattle(st); }
+}
+
+(async () => {
+  while (!R) {
+    try {
+      const rom = await loadRom();
+      $('#main').innerHTML = '<div class="msg">Analizando la ROM…</div>';
+      await new Promise(r => setTimeout(r, 30));
+      R = parseRom(rom);
+    } catch (e) {
+      $('#dot').classList.remove('on');
+      $('#zone').textContent = 'Esperando a mGBA…';
+      $('#main').innerHTML = `<div class="msg warn"><b>No pude leer el juego todavía.</b><br>${esc(e.message || e)}<br><br>1) Abre tu ROM de Esmeralda en mGBA.<br>2) En mGBA: <b>Tools → Scripting…</b> → <b>File → Load script</b> → elige <b>pokemon-overlay.lua</b>${window.LUA_PATH ? `<br><span style="color:var(--dim)">Está aquí: ${esc(window.LUA_PATH)}</span> <button onclick="APP().open_folder()">Abrir carpeta</button>` : ''}.<br>Reintentando cada 3 segundos…</div>`;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  $('#main').innerHTML = (R.warnings.length ? `<div class="msg warn">${R.warnings.map(esc).join('<br>')}</div>` : '') + '<div id="battleArea"></div><div id="zoneArea"></div>';
+  setInterval(tick, 400);
+  tick();
+})();
+</script>
+</body>
+</html>
