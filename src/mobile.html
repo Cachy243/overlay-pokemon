@@ -57,6 +57,9 @@
   #fps { position:absolute; z-index:15; bottom:8px; right:10px; background:#000a; padding:2px 7px; border-radius:6px; font-size:11px; display:none; }
   .toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#000d; padding:7px 16px; border-radius:10px; font-size:14px; pointer-events:none; opacity:0; transition:opacity .3s; z-index:60; }
   .toast.show { opacity:1; }
+  #upd { position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:50; background:#152b20; border:1px solid var(--acc); border-radius:12px; padding:8px 12px; display:none; align-items:center; gap:10px; font-size:14px; box-shadow:0 6px 24px #0008; }
+  #upd.show { display:flex; }
+  #upd button { padding:6px 12px; font-size:13px; }
 
   /* Controles táctiles */
   #touch { position:absolute; inset:0; z-index:10; display:none; pointer-events:none; }
@@ -147,6 +150,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div id="upd"><span id="updTxt">🆕 Nueva versión</span><button id="updGo">⬇ Actualizar</button><button id="updLater">Luego</button></div>
 <input type="file" id="fRom" accept="*/*" hidden>
 <input type="file" id="fSav" accept="*/*" hidden>
 <input type="file" id="fShader" accept="*/*" hidden>
