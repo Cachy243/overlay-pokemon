@@ -1,0 +1,66 @@
+name: Crear APK Android
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'android/**', 'src/**', 'build_android.py', '.github/workflows/build-android.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bajar emulador GBA.js (licencia BSD)
+        run: |
+          git clone https://github.com/endrift/gbajs.git gbajs
+          git -C gbajs checkout 0cf0ac7d624eaae032e19ba2f154e0ae1ce73796
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Preparar archivos de la app
+        run: python3 build_android.py
+
+      - name: Firma (secreto FIRMA_KEYSTORE para poder actualizar sin borrar la app)
+        env:
+          FIRMA: ${{ secrets.FIRMA_KEYSTORE }}
+        run: |
+          if [ -n "$FIRMA" ]; then
+            echo "$FIRMA" | base64 -d > android/firma.keystore
+            echo "Usando la firma fija del secreto FIRMA_KEYSTORE"
+          else
+            keytool -genkeypair -keystore android/firma.keystore -storepass esmeralda -keypass esmeralda -alias esmeralda -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Temporal"
+            echo "::warning::No hay secreto FIRMA_KEYSTORE: este APK usa una firma temporal y para instalarlo hay que desinstalar la versión anterior."
+          fi
+
+      - name: Compilar APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Renombrar
+        run: cp android/app/build/outputs/apk/release/app-release.apk EsmeraldaOverlay.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EsmeraldaOverlay-apk
+          path: EsmeraldaOverlay.apk
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v${{ github.run_number }}
+          name: Esmeralda Overlay Android v${{ github.run_number }}
+          files: EsmeraldaOverlay.apk
