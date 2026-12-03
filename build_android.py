@@ -1,0 +1,16 @@
+"""Arma los archivos de la app Android en android/app/src/main/assets/web/"""
+import os, shutil
+root = os.path.dirname(os.path.abspath(__file__))
+rd = lambda p: open(os.path.join(root, p), encoding='utf-8').read()
+out = os.path.join(root, 'android', 'app', 'src', 'main', 'assets', 'web')
+shutil.rmtree(out, ignore_errors=True)
+os.makedirs(out)
+html = (rd('src/mobile.html').replace('/*CORE*/', rd('src/core.js'))
+        .replace('/*SHADERS*/', rd('src/shaders.js')).replace('/*MOBILE*/', rd('src/mobile.js')))
+open(os.path.join(out, 'index.html'), 'w', encoding='utf-8').write(html)
+gb = os.environ.get('GBAJS_DIR', os.path.join(root, 'gbajs'))
+shutil.copytree(os.path.join(gb, 'js'), os.path.join(out, 'gbajs', 'js'))
+os.makedirs(os.path.join(out, 'gbajs', 'resources'))
+shutil.copy(os.path.join(gb, 'resources', 'bios.bin'), os.path.join(out, 'gbajs', 'resources', 'bios.bin'))
+shutil.copy(os.path.join(gb, 'COPYING'), os.path.join(out, 'gbajs', 'COPYING'))
+print('OK: assets de Android listos')
