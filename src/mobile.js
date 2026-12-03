@@ -67,7 +67,7 @@ function saveCustomShaders() { try { localStorage.setItem('pkov.shaders', JSON.s
 const allShaders = () => BUILTIN_SHADERS.concat(customShaders.map(c => Object.assign({ custom: true, desc: 'Tuyo' }, c)));
 
 // ---------- Emulador ----------
-let gba = null, ROM = null, R = null, code = '', renderer = null;
+let gba = null, ROM = null, R = null, code = '', renderer = null, skipRender = false;
 let running = false, paused = false, menuOpen = false, turboOn = false, turboToggle = false, appHidden = false;
 
 async function initEmu() {
@@ -82,7 +82,12 @@ async function initEmu() {
   gba.setBios(bios);
   gba.retrieveSavedata = () => false;
   gba.storeSavedata = () => persistSave();
-  renderer = new Renderer($('#gl'), $('#src'));
+  // Saltar el dibujo de cuadros que no se ven (clave para que el turbo vaya fluido)
+  const rp = gba.video.renderPath, drawLine = rp.drawScanline;
+  rp.drawScanline = function (y) { if (!skipRender) drawLine.call(this, y); };
+  renderer = new Renderer($('#gl'), () => rp.pixelData);
+  if (renderer.gl) gba.video.finishDraw = function () { if (!skipRender) renderer.markFrame(); };
+  else { const fd = gba.video.finishDraw; gba.video.finishDraw = function (px) { if (!skipRender) { fd.call(this, px); renderer.markFrame(); } }; renderer.src = $('#src'); }
   applyImage();
   applyShader(S.shader, true);
 }
@@ -129,31 +134,45 @@ function resetGame() {
 }
 
 // ---------- Bucle principal ----------
+// Emula con un presupuesto de tiempo por pantalla: si el equipo no da para la velocidad pedida,
+// baja la velocidad real con suavidad en vez de trabarse. En turbo solo se dibuja el último cuadro.
 const FRAME = 1000 / 59.7275;
-let lastT = 0, acc = 0, fpsCount = 0, fpsT = 0;
+let lastT = 0, acc = 0, fpsCount = 0, fpsT = 0, costEMA = 4, rafEMA = 16.7, realSpeed = 1;
 function curSpeed() { return (turboOn || turboToggle) ? S.turbo : S.speed; }
 function loop(t) {
   requestAnimationFrame(loop);
   pollGamepadAPI();
+  const dt = Math.min(Math.max(t - lastT, 0), 50);
+  rafEMA = rafEMA * 0.9 + dt * 0.1;
+  lastT = t;
   const active = running && !paused && !menuOpen && !appHidden;
   if (active) {
     const sp = curSpeed();
-    acc += Math.min(t - lastT, 100) * sp;
-    let n = 0;
-    try { while (acc >= FRAME && n < 12) { gba.advanceFrame(); acc -= FRAME; n++; fpsCount++; } }
-    catch (e) { console.error(e); toast('Error del emulador: ' + e.message); paused = true; }
-    if (acc > FRAME * 12) acc = 0;
-  }
-  lastT = t;
+    acc += dt * sp;
+    const want = Math.floor(acc / FRAME);
+    const budget = Math.max(5, Math.min(13, rafEMA * 0.7));
+    const canDo = Math.max(1, Math.floor(budget / Math.max(costEMA, 0.3)));
+    const n = Math.min(want, canDo, 16);
+    if (want > n) acc -= (want - n) * FRAME;
+    if (n > 0) {
+      const t0 = performance.now();
+      try {
+        for (let i = 0; i < n; i++) { skipRender = i < n - 1; gba.advanceFrame(); acc -= FRAME; fpsCount++; }
+      } catch (e) { console.error(e); toast('Error del emulador: ' + e.message); paused = true; }
+      skipRender = false;
+      costEMA = costEMA * 0.85 + ((performance.now() - t0) / n) * 0.15;
+    }
+  } else acc = 0;
   if (renderer) renderer.draw();
   if (t - fpsT >= 1000) {
-    const fps = Math.round(fpsCount * 1000 / (t - fpsT)); fpsCount = 0; fpsT = t;
-    $('#fps').textContent = fps + ' fps';
+    const fps = fpsCount * 1000 / (t - fpsT); fpsCount = 0; fpsT = t;
+    realSpeed = fps / 59.7275;
+    $('#fps').textContent = Math.round(fps) + ' fps · x' + realSpeed.toFixed(1);
   }
   const sp = curSpeed();
   const tag = $('#speedTag');
   tag.style.display = running && sp !== 1 ? 'block' : 'none';
-  tag.textContent = '⏩ x' + sp;
+  tag.textContent = '⏩ x' + sp + (active && realSpeed < sp * 0.85 ? ' (real x' + realSpeed.toFixed(1) + ')' : '');
 }
 
 // ---------- Sonido ----------
@@ -444,6 +463,8 @@ function tabItems(tab) {
   switch (tab) {
     case 'juego': return [
       btn('▶ Continuar', closeMenu),
+      ...(updateInfo ? [btn('⬇ Actualizar a la versión ' + updateInfo.n, doUpdate, 'Tu partida se guarda antes de actualizar')] : []),
+      btn('🔄 Buscar actualizaciones', () => checkUpdate(true), 'Versión instalada: ' + (NATIVE ? NATIVE.versionCode() : '—')),
       btn('📂 Elegir otra ROM', () => $('#fRom').click()),
       btn('⬆ Importar partida (.sav)', () => { if (!running) return toast('Primero carga la ROM'); $('#fSav').click(); }, 'Trae tu partida de mGBA u otro emulador'),
       btn('⬇ Exportar partida (.sav)', exportSav, 'Se guarda en Descargas/EsmeraldaOverlay'),
@@ -642,6 +663,52 @@ $('#fRom').onchange = async e => {
 };
 $('#bRomStart').onclick = () => $('#fRom').click();
 
+// ---------- Actualizaciones por internet (desde GitHub Releases) ----------
+const REPO = 'Cachy243/overlay-pokemon';
+let updateInfo = null, lastCheck = 0;
+async function checkUpdate(manual) {
+  if (!NATIVE || !NATIVE.startUpdate) { if (manual) toast('Las actualizaciones solo funcionan en la app de Android'); return; }
+  lastCheck = Date.now();
+  try {
+    if (manual) toast('Buscando actualizaciones…');
+    const r = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=20', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const list = await r.json();
+    const cur = NATIVE.versionCode();
+    let best = null;
+    for (const rel of list) {
+      const m = /^android-v(\d+)$/.exec(rel.tag_name || '');
+      const asset = (rel.assets || []).find(a => a.name === 'EsmeraldaOverlay.apk');
+      if (m && asset && !rel.draft && (!best || +m[1] > best.n)) best = { n: +m[1], url: asset.browser_download_url };
+    }
+    if (best && best.n > cur) {
+      updateInfo = best;
+      $('#updTxt').textContent = '🆕 Nueva versión ' + best.n + ' disponible';
+      $('#upd').classList.add('show');
+      if (menuOpen) renderMenu();
+    } else if (manual) toast('Ya tienes la última versión (' + cur + ')');
+  } catch (e) { if (manual) toast('Sin conexión para buscar actualizaciones'); }
+}
+function doUpdate() {
+  if (!updateInfo) return checkUpdate(true);
+  persistSave();
+  $('#updTxt').textContent = 'Descargando… 0%';
+  $('#updGo').style.display = 'none';
+  $('#upd').classList.add('show');
+  setTimeout(() => NATIVE.startUpdate(updateInfo.url), 500);
+}
+window.nativeUpdate = (state, pct) => {
+  const t = $('#updTxt');
+  $('#upd').classList.add('show');
+  if (state === 'bajando') t.textContent = 'Descargando… ' + pct + '%';
+  else if (state === 'instalar') { t.textContent = 'Toca "Actualizar" en la ventana de Android'; $('#updGo').style.display = ''; }
+  else if (state === 'permiso') { t.textContent = 'Activa "Permitir de esta fuente" y vuelve a tocar Actualizar'; $('#updGo').style.display = ''; }
+  else { t.textContent = 'No se pudo descargar. Revisa tu internet.'; $('#updGo').style.display = ''; }
+};
+$('#updGo').onclick = doUpdate;
+$('#updLater').onclick = () => $('#upd').classList.remove('show');
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastCheck > 30 * 60 * 1000) checkUpdate(false); });
+
 // ---------- Inicio ----------
 (async () => {
   applyPanel(); applyTouchLook();
@@ -650,6 +717,7 @@ $('#bRomStart').onclick = () => $('#fRom').click();
   try { await initEmu(); }
   catch (e) { $('#startMsg').textContent = 'No pude iniciar el emulador: ' + e.message; return; }
   requestAnimationFrame(t => { lastT = fpsT = t; loop(t); });
+  setTimeout(() => checkUpdate(false), 4000);
   try {
     const rom = await DB.get('rom');
     if (rom) { $('#startMsg').textContent = 'Cargando tu ROM…'; await startRom(rom, false); }
