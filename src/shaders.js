@@ -91,7 +91,7 @@ function isRetroArchShader(code) { return /defined\s*\(\s*VERTEX\s*\)|#\s*ifdef\
 
 class Renderer {
   constructor(canvas, src) {
-    this.canvas = canvas; this.src = src; this.frame = 0;
+    this.canvas = canvas; this.src = src; this.frame = 0; this.dirty = true; this.force = true;
     this.opts = { filter: 'nearest', scale: 'fit', bright: 1, contrast: 1, sat: 1, gba: false };
     this.gl = canvas.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     if (!this.gl) { this.ctx = canvas.getContext('2d'); return; }
@@ -159,9 +159,11 @@ class Renderer {
   setShader(sh) {
     const info = this.buildShader(sh.code);
     if (this.main && this.main.p && this.main !== info) { try { this.gl.deleteProgram(this.main.p); } catch (e) {} }
-    this.main = info; this.shaderFilter = sh.filter || null;
+    this.main = info; this.shaderFilter = sh.filter || null; this.force = true;
   }
-  setOptions(o) { Object.assign(this.opts, o); }
+  setOptions(o) { Object.assign(this.opts, o); this.force = true; }
+  /** Avisa que hay una imagen nueva del juego */
+  markFrame() { this.dirty = true; }
   setUniforms(info, sizes) {
     const gl = this.gl;
     for (const [name, u] of Object.entries(info.u)) {
@@ -193,7 +195,7 @@ class Renderer {
   resize() {
     const dpr = window.devicePixelRatio || 1;
     const W = Math.round(this.canvas.clientWidth * dpr), H = Math.round(this.canvas.clientHeight * dpr);
-    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
+    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; this.force = true; }
     return [W, H];
   }
   draw() {
@@ -201,14 +203,23 @@ class Renderer {
     if (!this.gl) {
       const c = this.ctx; c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
       c.imageSmoothingEnabled = this.opts.filter === 'linear';
-      const [x, y, w, h] = this.rect(W, H); c.drawImage(this.src, x, y, w, h); return;
+      const src = typeof this.src === 'function' ? this.src() : this.src;
+      if (src instanceof ImageData) { if (!this.tmp) { this.tmp = document.createElement('canvas'); this.tmp.width = 240; this.tmp.height = 160; } this.tmp.getContext('2d').putImageData(src, 0, 0); }
+      const [x, y, w, h] = this.rect(W, H); c.drawImage(src instanceof ImageData ? this.tmp : src, x, y, w, h); return;
     }
     const gl = this.gl;
+    // Solo dibujar cuando hay una imagen nueva o cambió algo (ahorra batería y GPU)
+    if (!this.dirty && !this.force) return;
+    const upload = this.dirty;
+    this.dirty = false; this.force = false;
     this.frame++;
-    // 1) Subir la imagen del juego
+    // 1) Subir la imagen del juego (directo desde los píxeles, sin pasar por un canvas)
     gl.bindTexture(gl.TEXTURE_2D, this.texSrc);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.src);
+    if (upload) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      const src = typeof this.src === 'function' ? this.src() : this.src;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    }
     // 2) Pasada de color (brillo, contraste, saturación, color GBA)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, 240, 160);
