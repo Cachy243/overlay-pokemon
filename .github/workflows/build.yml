@@ -14,6 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Bajar emulador GBA.js (licencia BSD)
+        shell: bash
+        run: |
+          git clone https://github.com/endrift/gbajs.git gbajs
+          git -C gbajs checkout 0cf0ac7d624eaae032e19ba2f154e0ae1ce73796
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,30 +32,28 @@ jobs:
 
       - name: Compilar .exe
         run: >
-          pyinstaller --noconfirm --onefile --windowed --name OverlayPokemon
-          --add-data "build/page.html;."
-          --add-data "build/pokemon-overlay.lua;."
+          pyinstaller --noconfirm --onefile --windowed --name PokemonEsmeraldaOverlay
+          --add-data "build/app;app"
           app.py
 
       - name: Juntar descarga
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item dist/OverlayPokemon.exe out/
-          Copy-Item build/pokemon-overlay.lua out/
+          Copy-Item dist/PokemonEsmeraldaOverlay.exe out/
           Copy-Item LEEME.txt out/
-          Compress-Archive -Path out/* -DestinationPath OverlayPokemon.zip -Force
+          Compress-Archive -Path out/* -DestinationPath PokemonEsmeraldaOverlay.zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OverlayPokemon
+          name: PokemonEsmeraldaOverlay
           path: out/
 
       - name: Publicar en Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: Overlay Pokémon v${{ github.run_number }}
+          name: Pokémon Esmeralda + Overlay v${{ github.run_number }}
           files: |
-            dist/OverlayPokemon.exe
-            OverlayPokemon.zip
+            dist/PokemonEsmeraldaOverlay.exe
+            PokemonEsmeraldaOverlay.zip
