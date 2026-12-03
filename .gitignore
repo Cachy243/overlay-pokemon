@@ -2,3 +2,10 @@ build/
 dist/
 __pycache__/
 *.spec
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+android/app/src/main/assets/web/
+android/firma.keystore
+android/firma.keystore.b64
