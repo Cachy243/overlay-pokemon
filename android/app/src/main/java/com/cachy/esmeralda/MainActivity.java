@@ -33,6 +33,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -180,8 +182,10 @@ public class MainActivity extends Activity {
         js("window.nativeLifecycle && nativeLifecycle('resume')");
     }
 
-    private void js(String code) {
-        if (web != null) web.evaluateJavascript(code, null);
+    private void js(final String code) {
+        if (web == null) return;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) web.evaluateJavascript(code, null);
+        else runOnUiThread(() -> web.evaluateJavascript(code, null));
     }
 
     // ---------- Botones del mando (Odin 2) ----------
@@ -299,5 +303,69 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean isAndroid() { return true; }
+
+        @JavascriptInterface
+        public int versionCode() {
+            try { return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); }
+            catch (Exception e) { return 0; }
+        }
+
+        /** Descarga el APK nuevo y abre el instalador de Android. */
+        @JavascriptInterface
+        public void startUpdate(final String url) {
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                js("window.nativeUpdate && nativeUpdate('permiso', 0)");
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) { /* nada */ }
+                });
+                return;
+            }
+            new Thread(() -> {
+                File out = ApkProvider.apkFile(MainActivity.this);
+                try {
+                    HttpURLConnection c = null;
+                    String u = url;
+                    for (int hop = 0; hop < 6; hop++) {
+                        c = (HttpURLConnection) new URL(u).openConnection();
+                        c.setInstanceFollowRedirects(false);
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(30000);
+                        c.setRequestProperty("User-Agent", "EsmeraldaOverlay");
+                        int code = c.getResponseCode();
+                        if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) {
+                            u = new URL(new URL(u), c.getHeaderField("Location")).toString();
+                            c.disconnect();
+                            continue;
+                        }
+                        if (code != 200) throw new Exception("HTTP " + code);
+                        break;
+                    }
+                    long total = c.getContentLengthLong();
+                    try (InputStream in = c.getInputStream(); FileOutputStream o = new FileOutputStream(out)) {
+                        byte[] buf = new byte[65536];
+                        long done = 0; int n, lastPct = -1;
+                        while ((n = in.read(buf)) > 0) {
+                            o.write(buf, 0, n); done += n;
+                            int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                            if (pct != lastPct) { lastPct = pct; js("window.nativeUpdate && nativeUpdate('bajando'," + pct + ")"); }
+                        }
+                    }
+                    js("window.nativeUpdate && nativeUpdate('instalar', 100)");
+                    runOnUiThread(() -> {
+                        Intent i = new Intent(Intent.ACTION_VIEW);
+                        i.setDataAndType(Uri.parse("content://" + ApkProvider.AUTHORITY + "/EsmeraldaOverlay.apk"),
+                                "application/vnd.android.package-archive");
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try { startActivity(i); }
+                        catch (Exception e) { js("window.nativeUpdate && nativeUpdate('error', 0)"); }
+                    });
+                } catch (Exception e) {
+                    js("window.nativeUpdate && nativeUpdate('error', 0)");
+                }
+            }).start();
+        }
     }
 }
