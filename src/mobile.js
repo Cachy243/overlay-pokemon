@@ -137,7 +137,9 @@ function resetGame() {
 // Emula con un presupuesto de tiempo por pantalla: si el equipo no da para la velocidad pedida,
 // baja la velocidad real con suavidad en vez de trabarse. En turbo solo se dibuja el último cuadro.
 const FRAME = 1000 / 59.7275;
-let lastT = 0, acc = 0, fpsCount = 0, fpsT = 0, costEMA = 4, rafEMA = 16.7, realSpeed = 1;
+// costDraw = cuadro dibujado, costSkip = cuadro sin dibujar (turbo). Se miden por separado
+// para no quedarse "atascado" en x1 cuando dibujar es lento.
+let lastT = 0, acc = 0, fpsCount = 0, fpsT = 0, costDraw = 6, costSkip = 3, rafEMA = 16.7, realSpeed = 1;
 function curSpeed() { return (turboOn || turboToggle) ? S.turbo : S.speed; }
 function loop(t) {
   requestAnimationFrame(loop);
@@ -150,18 +152,25 @@ function loop(t) {
     const sp = curSpeed();
     acc += dt * sp;
     const want = Math.floor(acc / FRAME);
-    const budget = Math.max(5, Math.min(13, rafEMA * 0.7));
-    const canDo = Math.max(1, Math.floor(budget / Math.max(costEMA, 0.3)));
-    const n = Math.min(want, canDo, 16);
+    // Tiempo disponible por pantalla para emular (el resto es para dibujar y el sistema)
+    // Normal: emular sin pasar de ~12 ms por pantalla. Turbo: se permite bajar la fluidez
+    // de la pantalla (hasta ~30 fps) para emular muchos más cuadros.
+    const budget = sp > 1 ? 28 : 12;
+    let canDo = 1;
+    if (budget > costDraw) canDo = 1 + Math.floor((budget - costDraw) / Math.max(costSkip, 0.2));
+    const n = Math.min(want, canDo, 24);
     if (want > n) acc -= (want - n) * FRAME;
-    if (n > 0) {
-      const t0 = performance.now();
-      try {
-        for (let i = 0; i < n; i++) { skipRender = i < n - 1; gba.advanceFrame(); acc -= FRAME; fpsCount++; }
-      } catch (e) { console.error(e); toast('Error del emulador: ' + e.message); paused = true; }
-      skipRender = false;
-      costEMA = costEMA * 0.85 + ((performance.now() - t0) / n) * 0.15;
-    }
+    try {
+      for (let i = 0; i < n; i++) {
+        skipRender = i < n - 1;
+        const t0 = performance.now();
+        gba.advanceFrame();
+        const c = performance.now() - t0;
+        if (skipRender) costSkip = costSkip * 0.9 + c * 0.1; else costDraw = costDraw * 0.9 + c * 0.1;
+        acc -= FRAME; fpsCount++;
+      }
+    } catch (e) { console.error(e); toast('Error del emulador: ' + e.message); paused = true; }
+    skipRender = false;
   } else acc = 0;
   if (renderer) renderer.draw();
   if (t - fpsT >= 1000) {
